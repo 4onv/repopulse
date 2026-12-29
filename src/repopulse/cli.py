@@ -24,11 +24,15 @@ from repopulse.formatter import (
     format_html_table,
     format_json,
     format_markdown_table,
+    format_sarif,
     format_table,
+    format_yaml,
 )
 from repopulse.git_info import get_git_info
 from repopulse.organizer import execute_clean, find_cleanable_targets, group_by_extension
 from repopulse.scanner import scan_repository
+
+_STRUCTURED_FORMATS = {"json": format_json, "yaml": format_yaml}
 
 
 def _emit(text: str, output_path: Path | None = None) -> None:
@@ -42,14 +46,14 @@ def _render_tabular(
     fmt: str,
     headers: Sequence[str],
     rows: Sequence[Sequence[object]],
-    json_payload: object,
+    payload: object,
     *,
     title: str = "",
 ) -> str:
     if fmt == "html":
         return format_html_table(title, headers, rows)
-    if fmt == "json":
-        return format_json(json_payload)
+    if fmt in _STRUCTURED_FORMATS:
+        return _STRUCTURED_FORMATS[fmt](payload)
     if fmt == "markdown":
         return format_markdown_table(headers, rows)
     if fmt == "csv":
@@ -83,6 +87,18 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         for item in summaries
     ]
 
+    if args.with_totals and args.format != "json":
+        rows.append([
+            "Total",
+            totals["files"],
+            totals["code_lines"],
+            totals["comment_lines"],
+            totals["blank_lines"],
+            totals["total_lines"],
+            format_bytes(totals["size_bytes"]),
+            "100.0%" if totals["total_lines"] else "0.0%",
+        ])
+
     payload = {
         "path": str(root.resolve()),
         "totals": totals,
@@ -90,7 +106,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     }
 
     output = _render_tabular(args.format, headers, rows, payload, title="Language breakdown")
-    if args.format in ("table", "html"):
+    if args.format == "html" or (args.format == "table" and not args.with_totals):
         summary = (
             f"Total: {totals['files']} files, {totals['code_lines']} code lines, "
             f"{format_bytes(totals['size_bytes'])} (avg {totals['avg_lines_per_file']} lines/file)"
@@ -141,8 +157,11 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         "secrets": [s.to_dict() for s in secrets],
     }
 
-    if args.format == "json":
-        _emit(format_json(payload), Path(args.output) if args.output else None)
+    if args.format == "sarif":
+        _emit(format_sarif(secrets, large_files), Path(args.output) if args.output else None)
+    elif args.format in _STRUCTURED_FORMATS:
+        output = _STRUCTURED_FORMATS[args.format](payload)
+        _emit(output, Path(args.output) if args.output else None)
     else:
         headers = ["Metric", "Count"]
         rows = [
@@ -215,6 +234,11 @@ def _cmd_clean(args: argparse.Namespace) -> int:
     root = Path(args.path)
     config = load_config(root, Path(args.config) if args.config else None)
     candidates = find_cleanable_targets(root, config)
+    if args.apply and candidates and not args.yes and sys.stdin.isatty():
+        answer = input(f"Delete {len(candidates)} item(s)? [y/N] ").strip().lower()
+        if answer not in ("y", "yes"):
+            print("Aborted, nothing deleted.")
+            return 0
     report = execute_clean(candidates, dry_run=not args.apply)
 
     headers = ["Path", "Type", "Size"]
@@ -271,17 +295,18 @@ def _cmd_git(args: argparse.Namespace) -> int:
     return 0
 
 
-def _add_common_options(parser: argparse.ArgumentParser, *, allow_html: bool = False) -> None:
-    formats = ("table", "json", "markdown", "csv")
+def _add_common_options(parser: argparse.ArgumentParser, *, extra_formats: tuple[str, ...] = ()) -> None:
     parser.add_argument("path", nargs="?", default=".", help="Target repository directory (default: .)")
     parser.add_argument(
         "-f",
         "--format",
-        choices=(*formats, "html") if allow_html else formats,
+        choices=("table", "json", "yaml", "markdown", "csv", *extra_formats),
         default="table",
         help="Output format (default: table)",
     )
-    parser.add_argument("-c", "--config", help="Path to a custom .repopulse.json file")
+    parser.add_argument(
+        "-c", "--config", help="Config file path (overrides REPOPULSE_CONFIG and local discovery)"
+    )
     parser.add_argument(
         "--include-hidden",
         action="store_true",
@@ -301,12 +326,17 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     scan_parser = subparsers.add_parser("scan", help="Analyze languages and lines of code")
-    _add_common_options(scan_parser, allow_html=True)
+    _add_common_options(scan_parser, extra_formats=("html",))
     scan_parser.add_argument("--lang", help="Filter results by a single language name")
+    scan_parser.add_argument(
+        "--with-totals",
+        action="store_true",
+        help="Append a Total row to table, Markdown, or CSV output",
+    )
     scan_parser.set_defaults(handler=_cmd_scan)
 
     audit_parser = subparsers.add_parser("audit", help="Run repository health and security checks")
-    _add_common_options(audit_parser, allow_html=True)
+    _add_common_options(audit_parser, extra_formats=("sarif", "html"))
     audit_parser.add_argument(
         "--strict",
         action="store_true",
@@ -329,6 +359,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Actually delete matched targets (default is dry-run)",
     )
+    clean_parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="Skip the confirmation prompt when used with --apply",
+    )
     clean_parser.set_defaults(handler=_cmd_clean)
 
     org_parser = subparsers.add_parser("organize", help="Group repository files by extension")
@@ -345,9 +381,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point returning a POSIX exit code."""
     parser = build_parser()
-    args = parser.parse_args(argv)
     try:
+        args = parser.parse_args(argv)
         return int(args.handler(args))
+    except KeyboardInterrupt:
+        print("Interrupted.", file=sys.stderr)
+        return 130
     except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
