@@ -23,10 +23,13 @@ from repopulse.formatter import (
     format_json,
     format_markdown_table,
     format_table,
+    format_yaml,
 )
 from repopulse.git_info import get_git_info
 from repopulse.organizer import execute_clean, find_cleanable_targets, group_by_extension
 from repopulse.scanner import scan_repository
+
+_STRUCTURED_FORMATS = {"json": format_json, "yaml": format_yaml}
 
 
 def _emit(text: str, output_path: Path | None = None) -> None:
@@ -40,10 +43,10 @@ def _render_tabular(
     fmt: str,
     headers: Sequence[str],
     rows: Sequence[Sequence[object]],
-    json_payload: object,
+    payload: object,
 ) -> str:
-    if fmt == "json":
-        return format_json(json_payload)
+    if fmt in _STRUCTURED_FORMATS:
+        return _STRUCTURED_FORMATS[fmt](payload)
     if fmt == "markdown":
         return format_markdown_table(headers, rows)
     if fmt == "csv":
@@ -131,8 +134,9 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         "secrets": [s.to_dict() for s in secrets],
     }
 
-    if args.format == "json":
-        _emit(format_json(payload), Path(args.output) if args.output else None)
+    if args.format in _STRUCTURED_FORMATS:
+        output = _STRUCTURED_FORMATS[args.format](payload)
+        _emit(output, Path(args.output) if args.output else None)
     else:
         headers = ["Metric", "Count"]
         rows = [
@@ -259,7 +263,7 @@ def _add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-f",
         "--format",
-        choices=("table", "json", "markdown", "csv"),
+        choices=("table", "json", "yaml", "markdown", "csv"),
         default="table",
         help="Output format (default: table)",
     )
