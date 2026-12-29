@@ -18,7 +18,7 @@
 - **`repopulse clean`** — Dry-run and cleanup of cache/temporary artifacts (`__pycache__`, `.pytest_cache`, etc.).
 - **`repopulse organize`** — Summarizes files grouped by extension and total size.
 - **`repopulse git`** — Displays current branch, latest commit, and working tree status.
-- **Multiple Output Formats** — Render reports as `table`, `json`, `markdown`, or `csv`.
+- **Multiple Output Formats** — Render reports as `table`, `json`, `markdown`, or `csv`. The `scan` and `audit` commands also support standalone HTML.
 
 ## Quick Start
 
@@ -47,6 +47,10 @@ repopulse scan .
 
 # Export a Markdown language summary
 repopulse scan . --format markdown
+
+# Save self-contained reports to open offline in a browser
+repopulse scan . --format html -o ../languages.html
+repopulse audit . --format html -o ../audit.html
 
 # Run a repository health & security audit
 repopulse audit . --strict

@@ -20,6 +20,8 @@ from repopulse.config import load_config
 from repopulse.formatter import (
     format_bytes,
     format_csv,
+    format_html_report,
+    format_html_table,
     format_json,
     format_markdown_table,
     format_table,
@@ -41,7 +43,11 @@ def _render_tabular(
     headers: Sequence[str],
     rows: Sequence[Sequence[object]],
     json_payload: object,
+    *,
+    title: str = "",
 ) -> str:
+    if fmt == "html":
+        return format_html_table(title, headers, rows)
     if fmt == "json":
         return format_json(json_payload)
     if fmt == "markdown":
@@ -83,12 +89,16 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         "languages": [s.to_dict() for s in summaries],
     }
 
-    output = _render_tabular(args.format, headers, rows, payload)
-    if args.format == "table":
-        output += (
-            f"\n\nTotal: {totals['files']} files, {totals['code_lines']} code lines, "
+    output = _render_tabular(args.format, headers, rows, payload, title="Language breakdown")
+    if args.format in ("table", "html"):
+        summary = (
+            f"Total: {totals['files']} files, {totals['code_lines']} code lines, "
             f"{format_bytes(totals['size_bytes'])} (avg {totals['avg_lines_per_file']} lines/file)"
         )
+        if args.format == "html":
+            output = format_html_report("RepoPulse scan", [output], summary)
+        else:
+            output += "\n\n" + summary
     _emit(output, Path(args.output) if args.output else None)
     return 0
 
@@ -143,23 +153,30 @@ def _cmd_audit(args: argparse.Namespace) -> int:
             ["Potential Secrets", len(secrets)],
             ["Health Score", f"{score}/100 (Grade {grade})"],
         ]
-        sections = [_render_tabular(args.format, headers, rows, payload)]
+        sections = [_render_tabular(args.format, headers, rows, payload, title="Health summary")]
 
         if secrets:
             secret_headers = ["File", "Line", "Rule", "Match"]
             secret_rows = [[s.file, s.line, s.rule, s.preview] for s in secrets]
-            sections.append(
-                "\nPotential Secrets:\n"
-                + _render_tabular(args.format, secret_headers, secret_rows, payload)
+            findings = _render_tabular(
+                args.format, secret_headers, secret_rows, payload, title="Potential Secrets"
             )
+            sections.append(findings if args.format == "html" else "\nPotential Secrets:\n" + findings)
 
+        note = ""
         if args.strict and (secrets or score < min_score):
-            sections.append(
-                f"\nStrict audit failed: health score {score} (minimum {min_score}), "
+            note = (
+                f"Strict audit failed: health score {score} (minimum {min_score}), "
                 f"{len(secrets)} potential secret(s) detected."
             )
 
-        _emit("\n".join(sections), Path(args.output) if args.output else None)
+        if args.format == "html":
+            output = format_html_report("RepoPulse audit", sections, note)
+        else:
+            if note:
+                sections.append("\n" + note)
+            output = "\n".join(sections)
+        _emit(output, Path(args.output) if args.output else None)
 
     return 1 if args.strict and (secrets or score < min_score) else 0
 
@@ -254,12 +271,13 @@ def _cmd_git(args: argparse.Namespace) -> int:
     return 0
 
 
-def _add_common_options(parser: argparse.ArgumentParser) -> None:
+def _add_common_options(parser: argparse.ArgumentParser, *, allow_html: bool = False) -> None:
+    formats = ("table", "json", "markdown", "csv")
     parser.add_argument("path", nargs="?", default=".", help="Target repository directory (default: .)")
     parser.add_argument(
         "-f",
         "--format",
-        choices=("table", "json", "markdown", "csv"),
+        choices=(*formats, "html") if allow_html else formats,
         default="table",
         help="Output format (default: table)",
     )
@@ -283,12 +301,12 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     scan_parser = subparsers.add_parser("scan", help="Analyze languages and lines of code")
-    _add_common_options(scan_parser)
+    _add_common_options(scan_parser, allow_html=True)
     scan_parser.add_argument("--lang", help="Filter results by a single language name")
     scan_parser.set_defaults(handler=_cmd_scan)
 
     audit_parser = subparsers.add_parser("audit", help="Run repository health and security checks")
-    _add_common_options(audit_parser)
+    _add_common_options(audit_parser, allow_html=True)
     audit_parser.add_argument(
         "--strict",
         action="store_true",
