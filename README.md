@@ -54,6 +54,9 @@ repopulse scan . --format csv --with-totals
 # Run a repository health & security audit
 repopulse audit . --strict
 
+# Export potential secrets and large files for GitHub code scanning
+repopulse audit . --format sarif --output audit.sarif
+
 # List TODO/FIXME comments as CSV
 repopulse todos . --format csv
 
