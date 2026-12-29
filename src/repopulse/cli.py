@@ -221,8 +221,11 @@ def _cmd_duplicates(args: argparse.Namespace) -> int:
     files = scan_repository(root, config, include_hidden=args.include_hidden)
     groups = find_duplicates(files)
 
-    headers = ["Digest", "Size", "Files"]
-    rows = [[g.digest, format_bytes(g.size_bytes), "; ".join(g.files)] for g in groups]
+    headers = ["Digest", "Size", "Wasted", "Files"]
+    rows = [
+        [g.digest, format_bytes(g.size_bytes), format_bytes(g.wasted_bytes), "; ".join(g.files)]
+        for g in groups
+    ]
     payload = [g.to_dict() for g in groups]
 
     output = _render_tabular(args.format, headers, rows, payload)

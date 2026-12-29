@@ -14,7 +14,7 @@
 - **`repopulse scan`** — Language breakdown, code/comment/blank line statistics, and size metrics.
 - **`repopulse audit`** — Repository health score, oversized file detection, duplicate detection, and credential scanning.
 - **`repopulse todos`** — Extracts `TODO`, `FIXME`, and `HACK` annotations across the codebase.
-- **`repopulse duplicates`** — Finds duplicate files across directories.
+- **`repopulse duplicates`** finds identical files across directories. `Size` is the size of one file. `Wasted` counts the bytes in all extra copies (`wasted_bytes` in JSON and YAML).
 - **`repopulse clean`** — Dry-run and cleanup of cache/temporary artifacts (`__pycache__`, `.pytest_cache`, etc.).
 - **`repopulse organize`** — Summarizes files grouped by extension and total size.
 - **`repopulse git`** — Displays current branch, latest commit, and working tree status.
