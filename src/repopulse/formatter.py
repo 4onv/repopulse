@@ -1,10 +1,12 @@
-"""Output formatting helpers for terminal tables, Markdown, CSV, JSON, and SARIF."""
+"""Output formatting helpers for terminal tables, Markdown, CSV, JSON, YAML, and SARIF."""
 
 from __future__ import annotations
 
 import csv
 import io
 import json
+import math
+import re
 from typing import Any, Sequence
 from urllib.parse import quote
 
@@ -79,6 +81,49 @@ def format_csv(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
 def format_json(payload: Any) -> str:
     """Serialize structured report output as pretty-printed JSON."""
     return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def _yaml_scalar(value: Any) -> str:
+    if isinstance(value, float):
+        if math.isnan(value):
+            return ".nan"
+        if math.isinf(value):
+            return ".inf" if value > 0 else "-.inf"
+        # Some YAML readers require a decimal point in scientific notation.
+        mantissa, separator, exponent = repr(value).partition("e")
+        if separator and "." not in mantissa:
+            return f"{mantissa}.0e{exponent}"
+
+    # JSON quoting preserves numeric-looking strings and escapes quotes and
+    # newlines. Also escape characters YAML treats as line breaks or controls.
+    return re.sub(
+        r"[\x7f-\x9f\u2028\u2029\ufffe\uffff]",
+        lambda match: f"\\u{ord(match[0]):04x}",
+        json.dumps(value, ensure_ascii=False),
+    )
+
+
+def format_yaml(payload: Any) -> str:
+    """Render the JSON-compatible report tree as indented YAML."""
+    lines = []
+
+    def emit(value: Any, indent: str, prefix: str) -> None:
+        if not isinstance(value, (dict, list)) or not value:
+            separator = " " if prefix else ""
+            lines.append(indent + prefix + separator + _yaml_scalar(value))
+            return
+        if prefix:
+            lines.append(indent + prefix)
+            indent += "  "
+        if isinstance(value, dict):
+            for key, item in value.items():
+                emit(item, indent, _yaml_scalar(key) + ":")
+        else:
+            for item in value:
+                emit(item, indent, "-")
+
+    emit(payload, "", "")
+    return "\n".join(lines)
 
 
 def format_sarif(secrets: Sequence[SecretFinding], large_files: Sequence[FileMetrics]) -> str:
