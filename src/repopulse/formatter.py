@@ -1,8 +1,9 @@
-"""Output formatting helpers for terminal tables, Markdown, CSV, JSON, YAML, and SARIF."""
+"""Output formatting helpers for terminal tables, Markdown, HTML, CSV, JSON, YAML, and SARIF."""
 
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import math
@@ -67,6 +68,50 @@ def format_markdown_table(headers: Sequence[str], rows: Sequence[Sequence[Any]])
     divider_line = "| " + " | ".join("---" for _ in headers) + " |"
     body_lines = ["| " + " | ".join(map(escape_cell, row)) + " |" for row in rows]
     return "\n".join([header_line, divider_line, *body_lines])
+
+
+def format_html_table(title: str, headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
+    """Render a captioned table with repository data treated as text."""
+    headings = "".join(f'<th scope="col">{html.escape(str(h))}</th>' for h in headers)
+    lines = [
+        "<table>",
+        f"<caption>{html.escape(title)}</caption>",
+        f"<thead><tr>{headings}</tr></thead>",
+        "<tbody>",
+    ]
+    for row in rows:
+        cells = "".join(f"<td>{html.escape(str(cell))}</td>" for cell in row)
+        lines.append(f"<tr>{cells}</tr>")
+    lines.extend(["</tbody>", "</table>"])
+    return "\n".join(lines)
+
+
+def format_html_report(title: str, tables: Sequence[str], note: str = "") -> str:
+    """Wrap tables from format_html_table in one standalone document."""
+    heading = html.escape(title)
+    content = "\n".join(f'<div class="scroll">{table}</div>' for table in tables)
+    footer = f"<p>{html.escape(note)}</p>" if note else ""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{heading}</title>
+<style>
+body {{ max-width: 60rem; margin: 2rem auto; padding: 0 1rem; color: #172b40; font: 1rem/1.5 system-ui, sans-serif; }}
+.scroll {{ overflow-x: auto; margin-bottom: 1.5rem; }}
+table {{ border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }}
+caption {{ text-align: left; font-weight: bold; color: #12645f; padding-bottom: .5rem; }}
+th, td {{ text-align: left; padding: .5rem .75rem; border-bottom: 1px solid #d7e1e4; }}
+th {{ background: #eaf3f3; }}
+</style>
+</head>
+<body>
+<h1>{heading}</h1>
+{content}
+{footer}
+</body>
+</html>"""
 
 
 def format_csv(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
