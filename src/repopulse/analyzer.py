@@ -63,8 +63,13 @@ class DuplicateGroup:
     size_bytes: int
     files: list[str]
 
+    @property
+    def wasted_bytes(self) -> int:
+        """Bytes occupied by extra copies when one file is kept."""
+        return self.size_bytes * max(0, len(self.files) - 1)
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {**asdict(self), "wasted_bytes": self.wasted_bytes}
 
 
 @dataclass(slots=True)
